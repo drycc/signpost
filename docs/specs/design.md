@@ -602,9 +602,11 @@ by syncd's user. `geoipupdate` runs as a third user with the MaxMind
 credentials and writes only the GeoIP database; `signpostd` watches that file
 and reloads the routing configuration when it changes. `signpost-gc` runs as a
 fourth user with a `0600` environment file containing only its GHCR/OSS
-credentials. It writes its dry-run report under `/var/lib/signpost-gc` at
-startup and every 24 hours. The entrypoint clears all service credentials from
-the supervisor environment; a missing `GHCR_PAT` leaves the collector idle.
+credentials. It writes its report under `/var/lib/signpost-gc` at startup and
+every 24 hours. It defaults to dry-run; `GC_APPLY=true` enables the same daily
+run with actual deletion after the reference analysis and apply safeguards. The
+entrypoint clears all service credentials from the supervisor environment; a
+missing `GHCR_PAT` leaves the collector idle.
 
 ---
 

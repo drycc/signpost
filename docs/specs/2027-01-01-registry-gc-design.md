@@ -5,7 +5,7 @@
 Remove untagged GHCR package versions and their unreferenced mirror data without
 breaking tagged multi-architecture images, shared blobs, recent untagged
 artifacts, or signatures and attestations. The operator interface is
-`signctl gc`; the production rollout is dry-run only.
+`signctl gc`; the managed collector supports both report-only and apply modes.
 
 ## Rules
 
@@ -49,11 +49,12 @@ or `syncd`, and it never exposes cloud credentials to `signpostd`.
 
 ## Rollout
 
-Release the feature in signpost v0.4.0. Devops runs the published image as a
-`signpost-gc` service once at startup and then daily in dry-run mode, retaining
-the latest JSON report in a dedicated volume. Production deletion remains
-disabled until the report has been reviewed. `mxcr-ocimirror` is a separate
-cache and is outside this collector's scope.
+Devops runs the collector in the signpost container at startup and every 24
+hours. `GC_APPLY=false` selects report-only mode; `GC_APPLY=true` enables actual
+deletion after the reference analysis and apply safeguards. Production requires
+`delete:packages` and OSS `DeleteObject` permission in addition to read access.
+The latest JSON report is retained in a dedicated volume. `mxcr-ocimirror` is a
+separate cache and is outside this collector's scope.
 
 ## Alternatives
 

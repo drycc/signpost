@@ -5,8 +5,9 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 image="signpost:s6-test-$$"
 container="signpost-s6-test-$$"
+apply_container="signpost-s6-apply-test-$$"
 cleanup() {
-	docker rm -f "$container" >/dev/null 2>&1 || true
+	docker rm -f "$container" "$apply_container" >/dev/null 2>&1 || true
 	docker image rm -f "$image" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -50,12 +51,28 @@ if docker exec "$container" sh -c 'tr "\0" "\n" </proc/1/environ | grep -E "^(GH
 	echo "credentials leaked into the s6 supervisor environment" >&2
 	exit 1
 fi
-if docker exec "$container" grep -q -- '--apply' /etc/s6/signpost-gc/run; then
-	echo "the managed collector must remain dry-run" >&2
-	exit 1
-fi
+docker logs "$container" 2>&1 | grep -q 'signpost-gc: collector started (dry-run, interval 24h)'
 
 docker exec "$container" test -r /var/lib/signpost-gc
 docker exec "$container" su-exec signpost-gc test -w /var/lib/signpost-gc
+
+# Apply mode is opt-in and must be visible in the service log. The missing
+# sync configuration makes this pass fail before any external request.
+docker run -d --name "$apply_container" \
+	-e GC_APPLY=true \
+	-e GHCR_PAT=test-token \
+	"$image" >/dev/null
+apply_ready=false
+for _ in $(seq 1 90); do
+	if docker logs "$apply_container" 2>&1 | grep -q 'signpost-gc: collector started (apply, interval 24h)'; then
+		apply_ready=true
+		break
+	fi
+	sleep 1
+done
+if [ "$apply_ready" != true ]; then
+	docker logs "$apply_container" >&2
+	exit 1
+fi
 
 echo "image s6 and credential-separation checks passed"

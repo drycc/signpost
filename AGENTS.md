@@ -87,13 +87,14 @@ These are release-blocking. A change that violates one is not merged.
 - Blob paths never buffer a whole object in memory. Push and sync use streaming
   copies.
 - The published image supervises `signpostd`, `syncd`, `geoipupdate` and the
-  dry-run `signpost-gc` collector with s6 as four different users. Its
+  `signpost-gc` collector with s6 as four different users. Its
   entrypoint keeps bucket credentials in syncd-only and collector-only files,
   GHCR credentials in the collector-only file, and MaxMind credentials in a
   geoipupdate-only file, then clears all of them from the supervisor
-  environment, so `signpostd` cannot read them. The managed collector never
-  passes `--apply`; a missing `GHCR_PAT` leaves it idle without affecting the
-  registry.
+  environment, so `signpostd` cannot read them. The managed collector defaults
+  to dry-run; only `GC_APPLY=true` enables daily apply, which requires the
+  reviewed reference analysis and delete permissions. A missing `GHCR_PAT`
+  leaves it idle without affecting the registry.
 - `routing.yaml` contains no credentials. Bucket credentials live in
   `sync.yaml` as literals or `${VAR}` references, or in syncd's environment; a
   `sync.yaml` that holds literals is mode 0600 owned by syncd's user.
@@ -298,6 +299,7 @@ description.
 | `GHCR_PAT` | `signctl gc` | Package API token; `read:packages` for dry-run, plus `delete:packages` for apply |
 | `GHCR_USERNAME` | `signctl gc` / `signpost-gc` | Optional username for authenticated origin pull tokens; anonymous when unset |
 | `GC_OLDER_THAN`, `GC_REPORT_PATH` | `signpost-gc` | Minimum candidate age (default `168h`) and JSON report path (default `/var/lib/signpost-gc/latest.json`) |
+| `GC_APPLY` | `signpost-gc` | `true` performs daily cleanup; unset or any other value keeps dry-run |
 | `LISTEN_ADDR` | `signpostd` | Defaults to `127.0.0.1:8080` |
 | per-target `${VAR}` variables named in `sync.yaml` | `syncd` | Credentials referenced from a target's `auth` block |
 | `AWS_*` | `syncd` | Default credential chain for targets without an `auth` block |

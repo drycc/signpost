@@ -88,7 +88,7 @@ holding `signpostd`, `syncd`, `signctl`, `geoipupdate` and `LICENSE`) and
 
 A tag also publishes `ghcr.io/drycc/signpost:<version>` (and `latest`), a
 multi-architecture image that supervises `signpostd`, `syncd`, `geoipupdate`,
-and the daily dry-run `signpost-gc` collector with s6 in one container. Mount
+and the daily `signpost-gc` collector with s6 in one container. Mount
 `routing.yaml`, `sync.yaml` and the queue
 directory, pass the bucket credentials in the environment (or use the compose
 stack in `deploy/`), and pin a version tag. For GeoIP routing, also mount a
@@ -104,10 +104,12 @@ docker run --rm ghcr.io/drycc/signpost:<version> signctl version
 The managed collector writes `/var/lib/signpost-gc/latest.json` at startup and
 every 24 hours. It requires `GHCR_PAT`; `GHCR_USERNAME` is optional,
 `GC_OLDER_THAN` defaults to `168h`, and `GC_REPORT_PATH` overrides the report
-location. Without `GHCR_PAT`, the collector remains idle without affecting the
-registry. The entrypoint gives it a dedicated unprivileged user and a `0600`
-environment file containing its GHCR/OSS credentials, then clears those
-credentials from the supervisor environment.
+location. It is a dry-run by default; set `GC_APPLY=true` to perform the daily
+cleanup with the same reference analysis and apply safeguards. Without
+`GHCR_PAT`, the collector remains idle without affecting the registry. The
+entrypoint gives it a dedicated unprivileged user and a `0600` environment file
+containing its GHCR/OSS credentials, then clears those credentials from the
+supervisor environment.
 
 To build your own image from the release binaries instead:
 
