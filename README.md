@@ -45,6 +45,7 @@ make build                     # ./bin/{signpostd,syncd,signctl,geoipupdate}
 make build-binary              # static binaries into _dist/
 make build-release             # per-architecture tar.gz into _dist/
 make test                      # style and unit tests
+make test-image                # s6 process and credential isolation (Docker)
 
 bin/signctl validate configs/routing.example.yaml
 bin/signctl explain 203.0.113.1 drycc/controller
@@ -86,8 +87,9 @@ holding `signpostd`, `syncd`, `signctl`, `geoipupdate` and `LICENSE`) and
 `deploy/`.
 
 A tag also publishes `ghcr.io/drycc/signpost:<version>` (and `latest`), a
-multi-architecture image that supervises `signpostd`, `syncd` and `geoipupdate`
-with s6 in one container. Mount `routing.yaml`, `sync.yaml` and the queue
+multi-architecture image that supervises `signpostd`, `syncd`, `geoipupdate`,
+and the daily dry-run `signpost-gc` collector with s6 in one container. Mount
+`routing.yaml`, `sync.yaml` and the queue
 directory, pass the bucket credentials in the environment (or use the compose
 stack in `deploy/`), and pin a version tag. For GeoIP routing, also mount a
 writable volume at `/var/lib/GeoIP` and pass `MAXMIND_ACCOUNT_ID` and
@@ -98,6 +100,14 @@ directly:
 ```sh
 docker run --rm ghcr.io/drycc/signpost:<version> signctl version
 ```
+
+The managed collector writes `/var/lib/signpost-gc/latest.json` at startup and
+every 24 hours. It requires `GHCR_PAT`; `GHCR_USERNAME` is optional,
+`GC_OLDER_THAN` defaults to `168h`, and `GC_REPORT_PATH` overrides the report
+location. Without `GHCR_PAT`, the collector remains idle without affecting the
+registry. The entrypoint gives it a dedicated unprivileged user and a `0600`
+environment file containing its GHCR/OSS credentials, then clears those
+credentials from the supervisor environment.
 
 To build your own image from the release binaries instead:
 

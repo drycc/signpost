@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 #
 # The published image: ghcr.io/drycc/signpost. One container supervises
-# signpostd, syncd and geoipupdate with s6-svscan (the Gitea docker/root
-# pattern).
+# signpostd, syncd, geoipupdate and the dry-run collector with s6-svscan
+# (the Gitea docker/root pattern).
 #
 # The daemons run as different users. The entrypoint moves the bucket
-# credentials into a syncd-only environment file and the MaxMind credentials
-# into a geoipupdate-only file, then clears them from the supervisor
-# environment, so the public redirector process cannot read them.
+# credentials into syncd-only and collector-only environment files and the
+# MaxMind credentials into a geoipupdate-only file, then clears them from the
+# supervisor environment, so the public redirector cannot read them.
 
 FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 WORKDIR /src
@@ -34,7 +34,9 @@ RUN sed -i 's#https://cdn.alpinelinux.org#https://mirrors.aliyun.com/alpine#g' /
     addgroup -S -g 10002 signpost-sync && \
     adduser -S -D -H -u 10002 -G signpost-sync signpost-sync && \
     addgroup -S -g 10003 signpost-geoip && \
-    adduser -S -D -H -u 10003 -G signpost-geoip signpost-geoip
+    adduser -S -D -H -u 10003 -G signpost-geoip signpost-geoip && \
+    addgroup -S -g 10004 signpost-gc && \
+    adduser -S -D -H -u 10004 -G signpost-gc signpost-gc
 
 COPY --from=build /src/LICENSE /usr/local/share/doc/signpost/LICENSE
 COPY --from=build /out/signpostd /usr/local/bin/signpostd
@@ -46,7 +48,8 @@ RUN chmod 0755 /usr/bin/entrypoint \
     /etc/s6/.s6-svscan/finish \
     /etc/s6/signpostd/run \
     /etc/s6/syncd/run \
-    /etc/s6/geoipupdate/run
+    /etc/s6/geoipupdate/run \
+    /etc/s6/signpost-gc/run
 
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/entrypoint"]

@@ -9,11 +9,15 @@ queue_path="${SYNC_QUEUE_PATH:-/var/lib/signpost-sync/queue.db}"
 queue_dir=$(dirname "$queue_path")
 geoip_path="${GEOIP_COUNTRY_DB:-/var/lib/GeoIP/GeoLite2-Country.mmdb}"
 geoip_dir=$(dirname "$geoip_path")
-mkdir -p "$queue_dir" /run/signpost /run/signpost-geoip "$geoip_dir"
+gc_report_path="${GC_REPORT_PATH:-/var/lib/signpost-gc/latest.json}"
+gc_report_dir=$(dirname "$gc_report_path")
+mkdir -p "$queue_dir" /run/signpost /run/signpost-geoip /run/signpost-gc "$geoip_dir" "$gc_report_dir"
 chown signpost-sync:signpost-sync "$queue_dir" /run/signpost
 chmod 2770 "$queue_dir"
 chown signpost-geoip:signpost-geoip /run/signpost-geoip
 chmod 0700 /run/signpost-geoip
+chown signpost-gc:signpost-gc /run/signpost-gc "$gc_report_dir"
+chmod 0700 /run/signpost-gc "$gc_report_dir"
 # A read-only preloaded database mount keeps signpostd working; geoipupdate
 # logs a write failure and retries later instead of blocking container start.
 if chown signpost-geoip:signpost-geoip "$geoip_dir" 2>/dev/null; then
@@ -44,7 +48,23 @@ if [ -n "${ALIYUN_ACCESS_KEY_ID:-}" ] || [ -n "${ALIYUN_ACCESS_KEY_SECRET:-}" ];
 	chown signpost-sync:signpost-sync /run/signpost/syncd.env
 	chmod 0600 /run/signpost/syncd.env
 fi
-unset ALIYUN_ACCESS_KEY_ID ALIYUN_ACCESS_KEY_SECRET
+
+# The collector receives its own copy of the bucket and GHCR credentials. Its
+# environment file is readable only by the signpost-gc user, never by the
+# public redirector or syncd.
+if [ -n "${ALIYUN_ACCESS_KEY_ID:-}" ] || [ -n "${ALIYUN_ACCESS_KEY_SECRET:-}" ] || \
+	[ -n "${GHCR_PAT:-}" ] || [ -n "${GHCR_USERNAME:-}" ]; then
+	umask 077
+	{
+		printf 'ALIYUN_ACCESS_KEY_ID=%s\n' "${ALIYUN_ACCESS_KEY_ID:-}"
+		printf 'ALIYUN_ACCESS_KEY_SECRET=%s\n' "${ALIYUN_ACCESS_KEY_SECRET:-}"
+		printf 'GHCR_PAT=%s\n' "${GHCR_PAT:-}"
+		printf 'GHCR_USERNAME=%s\n' "${GHCR_USERNAME:-}"
+	} >/run/signpost-gc/env
+	chown signpost-gc:signpost-gc /run/signpost-gc/env
+	chmod 0600 /run/signpost-gc/env
+fi
+unset ALIYUN_ACCESS_KEY_ID ALIYUN_ACCESS_KEY_SECRET GHCR_PAT GHCR_USERNAME
 
 # MaxMind credentials belong to the updater only; signpostd must not inherit
 # them from the supervisor environment.

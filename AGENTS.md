@@ -26,7 +26,7 @@ signpost/
   cmd/signctl/            Operator CLI: validate, explain, sync-status, restore, gc
   cmd/geoipupdate/        Refreshes the MaxMind GeoLite2 Country database
   Dockerfile              Published image: s6 supervision of signpostd + syncd
-                            + geoipupdate
+                            + geoipupdate + signpost-gc
   docker/root/            s6 service definitions and entrypoint for that image
   internal/config/        YAML load, validate and compile; SIGHUP reload
   internal/rules/         Routing rules compiled into a decision function
@@ -86,11 +86,14 @@ These are release-blocking. A change that violates one is not merged.
   unreachable, returns `502`.
 - Blob paths never buffer a whole object in memory. Push and sync use streaming
   copies.
-- The published image supervises `signpostd`, `syncd` and `geoipupdate` with
-  s6 as three different users. Its entrypoint keeps bucket credentials in a
-  syncd-only file and MaxMind credentials in a geoipupdate-only file, and
-  clears both from the supervisor environment, so `signpostd` still cannot
-  read them.
+- The published image supervises `signpostd`, `syncd`, `geoipupdate` and the
+  dry-run `signpost-gc` collector with s6 as four different users. Its
+  entrypoint keeps bucket credentials in syncd-only and collector-only files,
+  GHCR credentials in the collector-only file, and MaxMind credentials in a
+  geoipupdate-only file, then clears all of them from the supervisor
+  environment, so `signpostd` cannot read them. The managed collector never
+  passes `--apply`; a missing `GHCR_PAT` leaves it idle without affecting the
+  registry.
 - `routing.yaml` contains no credentials. Bucket credentials live in
   `sync.yaml` as literals or `${VAR}` references, or in syncd's environment; a
   `sync.yaml` that holds literals is mode 0600 owned by syncd's user.
@@ -205,8 +208,9 @@ These are release-blocking. A change that violates one is not merged.
   files. Nothing in `make test` reaches the network, a package manager, or a
   real registry.
 - The integration target is a separate make target and never runs as part of
-  `make test`. The local full-stack smoke (`make test-compose`) needs docker and
-  is manual; it never runs as part of `make test`.
+  `make test`. The local full-stack smoke (`make test-compose`) and image-level
+  s6/credential checks (`make test-image`) need docker and are manual; they
+  never run as part of `make test`.
 - The restore target rebuilds a registry from object storage and verifies every
   digest with an independent tool. It is a separate make target, uses the
   object-storage credentials, and is required before release.
@@ -229,6 +233,7 @@ make test-unit          # go test ./... with -race
 make test               # test-style + test-unit
 make test-integration   # integration tests; not part of `make test`
 make test-compose       # local full stack smoke; needs docker compose
+make test-image         # image s6 process and credential checks; needs docker
 make test-restore       # restore drill; needs object-storage credentials
 make test-clients       # manual client compatibility matrix
 make test-external      # real-origin checks; skipped without GHCR_PAT
@@ -259,13 +264,14 @@ A tag builds static binaries, packages them into one
 `signpost_<version>_linux_<arch>.tar.gz` per architecture with `LICENSE`, and
 attaches the archives and `SHA256SUMS` to a GitHub release. The same tag
 publishes `ghcr.io/drycc/signpost:<version>` and `latest`, a multi-architecture
-image that runs `signpostd`, `syncd` and `geoipupdate` under s6 in one
-container (Gitea's docker/root pattern). The systemd deployment remains
-supported.
+image that runs `signpostd`, `syncd`, `geoipupdate` and `signpost-gc` under
+s6 in one container (Gitea's docker/root pattern). The systemd deployment
+remains supported.
 
 The four binaries are independent. `signpostd` and `syncd` are the server-side
 daemons; `geoipupdate` refreshes the MaxMind database; `signctl` is the
-operator tool and can be run anywhere.
+operator tool and can be run anywhere. `signpost-gc` is an s6 wrapper around
+`signctl gc`, not a fifth binary.
 
 ## Dependencies
 
@@ -290,7 +296,8 @@ description.
 | `SYNC_TARGETS` | `signpostd` | Comma-separated sync target names for manifest enqueues |
 | `ORIGIN_USERNAME`, `ORIGIN_PAT` | `syncd` | Origin read credential for mirroring; unset for anonymous pulls |
 | `GHCR_PAT` | `signctl gc` | Package API token; `read:packages` for dry-run, plus `delete:packages` for apply |
-| `GHCR_USERNAME` | `signctl gc` | Optional username for authenticated origin pull tokens; anonymous when unset |
+| `GHCR_USERNAME` | `signctl gc` / `signpost-gc` | Optional username for authenticated origin pull tokens; anonymous when unset |
+| `GC_OLDER_THAN`, `GC_REPORT_PATH` | `signpost-gc` | Minimum candidate age (default `168h`) and JSON report path (default `/var/lib/signpost-gc/latest.json`) |
 | `LISTEN_ADDR` | `signpostd` | Defaults to `127.0.0.1:8080` |
 | per-target `${VAR}` variables named in `sync.yaml` | `syncd` | Credentials referenced from a target's `auth` block |
 | `AWS_*` | `syncd` | Default credential chain for targets without an `auth` block |

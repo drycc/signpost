@@ -600,7 +600,11 @@ resolves each credential: a literal string is used as it is, `${NAME}` is read
 from its own environment. A `sync.yaml` that holds literals is mode 0600 owned
 by syncd's user. `geoipupdate` runs as a third user with the MaxMind
 credentials and writes only the GeoIP database; `signpostd` watches that file
-and reloads the routing configuration when it changes.
+and reloads the routing configuration when it changes. `signpost-gc` runs as a
+fourth user with a `0600` environment file containing only its GHCR/OSS
+credentials. It writes its dry-run report under `/var/lib/signpost-gc` at
+startup and every 24 hours. The entrypoint clears all service credentials from
+the supervisor environment; a missing `GHCR_PAT` leaves the collector idle.
 
 ---
 

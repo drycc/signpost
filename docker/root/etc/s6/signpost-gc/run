@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+if [ -f /run/signpost-gc/env ]; then
+	set -a
+	. /run/signpost-gc/env
+	set +a
+fi
+
+SYNC_CONFIG="${SYNC_CONFIG:-/etc/signpost/sync.yaml}"
+GC_OLDER_THAN="${GC_OLDER_THAN:-168h}"
+GC_REPORT_PATH="${GC_REPORT_PATH:-/var/lib/signpost-gc/latest.json}"
+export SYNC_CONFIG GC_OLDER_THAN GC_REPORT_PATH
+
+if [ -z "${GHCR_PAT:-}" ]; then
+	echo "signpost-gc: collector disabled because GHCR_PAT is not set" >&2
+	exec su-exec signpost-gc:signpost-gc sh -c 'while :; do sleep 86400; done'
+fi
+
+echo "signpost-gc: collector started (dry-run, interval 24h)"
+# A failed pass is logged and retried the next day; it must not restart the
+# public registry or turn a transient origin error into a crash loop.
+exec su-exec signpost-gc:signpost-gc sh -c '
+	while :; do
+		/usr/local/bin/signctl gc -config "$SYNC_CONFIG" \
+			--older-than "$GC_OLDER_THAN" --report "$GC_REPORT_PATH"
+		sleep 86400
+	done
+'
