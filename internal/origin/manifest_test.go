@@ -58,6 +58,26 @@ func TestParseIndex(t *testing.T) {
 	}
 }
 
+func TestParseManifestSubject(t *testing.T) {
+	body := fmt.Sprintf(`{
+	  "schemaVersion": 2,
+	  "mediaType": %q,
+	  "subject": {"mediaType": %q, "digest": %q, "size": 123}
+	}`, MediaTypeOCIManifest, MediaTypeOCIManifest, cfgDigest)
+	m, err := ParseManifest([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Subject == nil || m.Subject.Digest != cfgDigest || m.Subject.Size != 123 {
+		t.Fatalf("subject = %+v", m.Subject)
+	}
+
+	bad := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"subject":{"digest":"sha256:bad","size":1}}`, MediaTypeOCIManifest)
+	if _, err := ParseManifest([]byte(bad)); err == nil {
+		t.Fatal("invalid subject digest accepted")
+	}
+}
+
 func TestParseManifestRejectsInvalidDigest(t *testing.T) {
 	for _, bad := range []string{
 		"sha256:xyz",

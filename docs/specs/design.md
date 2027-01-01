@@ -85,7 +85,9 @@ queue and the bucket credentials.
 
 ### 4.3 signctl
 
-Operator CLI: `validate`, `explain`, `sync-status`, `restore`.
+Operator CLI: `validate`, `explain`, `sync-status`, `restore`, `gc`.
+`gc` is the reference-aware GHCR and mirror collector defined in
+`2027-01-01-registry-gc-design.md`.
 
 ---
 
@@ -563,6 +565,21 @@ walks every tag.
 A restore drill is required, not optional: the backup counts as verified only
 after a full restore into a scratch registry and a digest comparison performed
 with an independent tool.
+
+### 9.6 Reference-aware garbage collection
+
+`signctl gc` builds a complete live graph from every configured GHCR repository
+prefix before deleting anything. Tagged indexes, untagged children, recent
+untagged versions, explicitly retained digests, and live OCI subject/referrer
+chains are protected. Mirror blobs and manifests are content-addressed across
+repositories, so a digest referenced anywhere remains live everywhere.
+
+Dry-run is the default. Apply requires `GHCR_PAT` with `delete:packages`,
+revalidates every version immediately before deletion, and performs a fresh full
+scan before S3 deletion. S3 candidates must also be older than the cutoff;
+unknown timestamps and malformed keys are retained. Enumeration, manifest, or
+S3 listing failures abort the run. The exact safety rules and operator interface
+are in `2027-01-01-registry-gc-design.md`.
 
 ---
 

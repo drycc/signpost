@@ -19,6 +19,7 @@ Drycc runs it as `registry.drycc.dev`. You can run it for your own hostname.
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | Repository rules for contributors and agents |
 | [`docs/specs/design.md`](docs/specs/design.md) | Architecture, protocol, routing, synchronisation, deployment |
+| [`docs/specs/2027-01-01-registry-gc-design.md`](docs/specs/2027-01-01-registry-gc-design.md) | Reference-aware GHCR and mirror garbage collection |
 | [`docs/plans/implementation-plan.md`](docs/plans/implementation-plan.md) | Phased tasks with acceptance criteria |
 | [`docs/plans/verification-plan.md`](docs/plans/verification-plan.md) | Test layers, phase acceptance, restore drill, client matrix, failure injection |
 
@@ -28,7 +29,7 @@ Drycc runs it as `registry.drycc.dev`. You can run it for your own hostname.
 cmd/signpostd/      Public entry: token passthrough, push proxy,
                       manifest serving, blob redirect
 cmd/syncd/            Copies blobs from the origin to mirrors
-cmd/signctl/          Operator CLI: validate, explain, sync-status, restore
+cmd/signctl/          Operator CLI: validate, explain, sync-status, restore, gc
 cmd/geoipupdate/      Refreshes the MaxMind GeoLite2 Country database
 internal/             Implementation packages
 scripts/              GeoIP refresh, restore drill and client matrix helpers
@@ -50,7 +51,31 @@ bin/signctl explain 203.0.113.1 drycc/controller
 bin/signctl sync-status sha256:...        # queue rows for one digest
 bin/signctl list-backup --repo-prefix drycc/
 bin/signctl restore --to http://127.0.0.1:5000 --repo-prefix drycc/
+GHCR_PAT=<token> bin/signctl gc --report gc-plan.json
 ```
+
+## Registry garbage collection
+
+`signctl gc` supports GHCR origins and reads repository prefixes, origin
+coordinates, and mirror targets from `sync.yaml`. It is a dry-run unless
+`--apply` is explicit. The token needs `read:packages` to plan and additionally
+`delete:packages` to apply. Set `GHCR_USERNAME` when the origin requires an
+authenticated pull token; without it, manifests are pulled anonymously.
+
+```sh
+GHCR_PAT=<token> signctl gc -config /etc/signpost/sync.yaml \
+  --older-than 168h --keep-digest sha256:<64 hex> --report gc-plan.json
+# After reviewing the plan, quiesce publication and perform a fresh apply scan:
+GHCR_PAT=<token> signctl gc -config /etc/signpost/sync.yaml --apply
+```
+
+The collector recursively protects tagged indexes, their untagged children,
+recent untagged versions, explicitly kept digests, and OCI referrer/subject
+chains. Blob and manifest reachability is global across repositories. S3
+cleanup is limited to the configured blob, manifest-backup, and tag-backup
+prefixes; recent objects, malformed keys, and objects without a modification
+time are retained. Read errors abort the run. Apply revalidates each GHCR
+version and performs a fresh full scan before deleting mirror objects.
 
 ## Deployment
 

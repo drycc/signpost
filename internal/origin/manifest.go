@@ -25,6 +25,7 @@ type Manifest struct {
 	SchemaVersion int          `json:"schemaVersion"`
 	MediaType     string       `json:"mediaType"`
 	Config        *Descriptor  `json:"config"`
+	Subject       *Descriptor  `json:"subject"`
 	Layers        []Descriptor `json:"layers"`
 	Manifests     []Descriptor `json:"manifests"`
 }
@@ -45,6 +46,11 @@ func ParseManifest(body []byte) (*Manifest, error) {
 	}
 	for _, d := range m.Manifests {
 		if err := validateDigest(d.Digest); err != nil {
+			return nil, err
+		}
+	}
+	if m.Subject != nil {
+		if err := validateDigest(m.Subject.Digest); err != nil {
 			return nil, err
 		}
 	}

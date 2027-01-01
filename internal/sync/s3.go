@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -207,9 +208,16 @@ func (w *S3Writer) Exists(ctx context.Context, key string) (bool, error) {
 	return true, nil
 }
 
-// List returns the keys under a prefix.
-func (w *S3Writer) List(ctx context.Context, prefix string) ([]string, error) {
-	var keys []string
+// Object is the object metadata used by garbage-collection planning.
+type Object struct {
+	Key          string    `json:"key"`
+	Size         int64     `json:"size"`
+	LastModified time.Time `json:"last_modified"`
+}
+
+// ListObjects returns the keys, sizes, and modification times under a prefix.
+func (w *S3Writer) ListObjects(ctx context.Context, prefix string) ([]Object, error) {
+	var objects []Object
 	input := &s3.ListObjectsV2Input{
 		Bucket: aws.String(w.bucket),
 		Prefix: aws.String(prefix),
@@ -220,15 +228,63 @@ func (w *S3Writer) List(ctx context.Context, prefix string) ([]string, error) {
 			return nil, err
 		}
 		for _, object := range out.Contents {
+			item := Object{}
 			if object.Key != nil {
-				keys = append(keys, *object.Key)
+				item.Key = *object.Key
 			}
+			if object.Size != nil {
+				item.Size = *object.Size
+			}
+			if object.LastModified != nil {
+				item.LastModified = *object.LastModified
+			}
+			objects = append(objects, item)
 		}
 		if out.IsTruncated == nil || !*out.IsTruncated {
-			return keys, nil
+			return objects, nil
 		}
 		input.ContinuationToken = out.NextContinuationToken
 	}
+}
+
+// List returns the keys under a prefix.
+func (w *S3Writer) List(ctx context.Context, prefix string) ([]string, error) {
+	objects, err := w.ListObjects(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(objects))
+	for _, object := range objects {
+		keys = append(keys, object.Key)
+	}
+	return keys, nil
+}
+
+// Delete removes keys in S3 DeleteObjects batches. Per-key failures are
+// returned even when the HTTP request itself succeeded.
+func (w *S3Writer) Delete(ctx context.Context, keys []string) error {
+	const batchSize = 1000
+	var errs []error
+	for len(keys) > 0 {
+		count := min(len(keys), batchSize)
+		identifiers := make([]types.ObjectIdentifier, 0, count)
+		for _, key := range keys[:count] {
+			identifiers = append(identifiers, types.ObjectIdentifier{Key: aws.String(key)})
+		}
+		out, err := w.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket: aws.String(w.bucket),
+			Delete: &types.Delete{Objects: identifiers, Quiet: aws.Bool(true)},
+		})
+		if err != nil {
+			return fmt.Errorf("delete objects: %w", err)
+		}
+		for _, failure := range out.Errors {
+			errs = append(errs, fmt.Errorf("delete %s: %s: %s",
+				aws.ToString(failure.Key), aws.ToString(failure.Code), aws.ToString(failure.Message)))
+		}
+		keys = keys[count:]
+	}
+	return errors.Join(errs...)
 }
 
 // KeyPrefix is the bucket prefix used for every object of this target.

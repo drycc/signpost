@@ -141,6 +141,35 @@ func TestExplainPrivateAddressUsesOrigin(t *testing.T) {
 	}
 }
 
+func TestGCRequiresPAT(t *testing.T) {
+	t.Setenv("GHCR_PAT", "")
+	code, _, errOut := runCmd(t, "gc")
+	if code == 0 || !strings.Contains(errOut, "GHCR_PAT") {
+		t.Fatalf("exit %d, stderr = %q", code, errOut)
+	}
+}
+
+func TestGCCredentialUsesOptionalUsername(t *testing.T) {
+	t.Setenv("GHCR_PAT", "secret")
+	t.Setenv("GHCR_USERNAME", "")
+	if credential := gcCredential(); credential != nil {
+		t.Fatalf("credential = %+v, want anonymous", credential)
+	}
+	t.Setenv("GHCR_USERNAME", "duanhongyi")
+	credential := gcCredential()
+	if credential == nil || credential.Username != "duanhongyi" || credential.Password != "secret" {
+		t.Fatalf("credential = %+v", credential)
+	}
+}
+
+func TestGCRejectsNonPositiveRetention(t *testing.T) {
+	t.Setenv("GHCR_PAT", "test-token")
+	code, _, errOut := runCmd(t, "gc", "--older-than", "0s")
+	if code == 0 || !strings.Contains(errOut, "older-than") {
+		t.Fatalf("exit %d, stderr = %q", code, errOut)
+	}
+}
+
 func TestExplainRejectsBadAddress(t *testing.T) {
 	code, _, errOut := runCmd(t, "explain", "not-an-ip", "drycc/controller")
 	if code == 0 || !strings.Contains(errOut, "invalid client address") {

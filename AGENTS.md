@@ -23,7 +23,7 @@ signpost/
   cmd/signpostd/        Public HTTP entry: token passthrough, push proxy,
                           manifest serving, blob redirect
   cmd/syncd/              Copies blobs from the origin to mirrors
-  cmd/signctl/            Operator CLI: validate, explain, sync-status, restore
+  cmd/signctl/            Operator CLI: validate, explain, sync-status, restore, gc
   cmd/geoipupdate/        Refreshes the MaxMind GeoLite2 Country database
   Dockerfile              Published image: s6 supervision of signpostd + syncd
                             + geoipupdate
@@ -32,6 +32,7 @@ signpost/
   internal/rules/         Routing rules compiled into a decision function
   internal/geoip/         mmdb handle and GeoLite2 updater for the rule matchers
   internal/origin/        Origin client: token endpoint, manifests, signed blob URLs
+  internal/gc/            Reference-aware GHCR and mirror garbage collection
   internal/mirror/        Mirror abstraction: blob_base plus HEAD probe
   internal/probe/         Existence cache, singleflight, circuit breaker
   internal/select/        Weighted rendezvous hashing and health filtering
@@ -76,6 +77,10 @@ These are release-blocking. A change that violates one is not merged.
   prefix and only the `pull` and `pull,push` actions. Everything else is `403`.
 - Manifests are never redirected. They are served by `signpostd` from the
   origin.
+- `signctl gc` is dry-run unless `--apply` is explicit. It must build the live
+  OCI graph across every configured prefix before any deletion, protect recent
+  and referenced untagged content, and abort on enumeration, manifest, or S3
+  listing errors. Apply revalidates GHCR versions and rescans before S3 deletes.
 - Blob routing never produces `404`. A `404` is only ever the origin's own
   response; a routing failure falls back to the origin and, if the origin is
   unreachable, returns `502`.
@@ -284,6 +289,8 @@ description.
 | `SYNC_QUEUE_PATH` | `signpostd` | Path to the sync queue; enables enqueueing |
 | `SYNC_TARGETS` | `signpostd` | Comma-separated sync target names for manifest enqueues |
 | `ORIGIN_USERNAME`, `ORIGIN_PAT` | `syncd` | Origin read credential for mirroring; unset for anonymous pulls |
+| `GHCR_PAT` | `signctl gc` | Package API token; `read:packages` for dry-run, plus `delete:packages` for apply |
+| `GHCR_USERNAME` | `signctl gc` | Optional username for authenticated origin pull tokens; anonymous when unset |
 | `LISTEN_ADDR` | `signpostd` | Defaults to `127.0.0.1:8080` |
 | per-target `${VAR}` variables named in `sync.yaml` | `syncd` | Credentials referenced from a target's `auth` block |
 | `AWS_*` | `syncd` | Default credential chain for targets without an `auth` block |
@@ -296,8 +303,8 @@ description.
 
 Recording these keeps the boundary explicit; none of them has a design here.
 
-- Registry features beyond distribution: garbage collection, tag indexing,
-  multi-tenant authorization.
+- Registry features beyond distribution and the implemented `signctl gc`:
+  tag indexing and multi-tenant authorization.
 - Application images: those live in the per-cluster registry, not here.
 - Additional registries as redirect targets.
 - Synchronous completion of mirror writes during a push.

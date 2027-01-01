@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -201,6 +202,101 @@ func TestPutUsesExplicitMultipartForLargeObjects(t *testing.T) {
 	}
 	if requests[3].Method != http.MethodPost || !strings.Contains(requests[3].RawQuery, "uploadId") {
 		t.Errorf("last request = %s ?%s, want complete", requests[3].Method, requests[3].RawQuery)
+	}
+}
+
+func TestListObjectsReturnsMetadataAndPaginates(t *testing.T) {
+	var pages []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Query().Get("list-type") != "2" {
+			t.Fatalf("request = %s %s", r.Method, r.URL.String())
+		}
+		if got := r.URL.Query().Get("prefix"); got != "registry/sha256/" {
+			t.Errorf("prefix = %q", got)
+		}
+		token := r.URL.Query().Get("continuation-token")
+		pages = append(pages, token)
+		w.Header().Set("Content-Type", "application/xml")
+		if token == "" {
+			_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken><Contents><Key>registry/sha256/aaa</Key><Size>123</Size><LastModified>2026-12-01T02:03:04.000Z</LastModified></Contents></ListBucketResult>`)
+			return
+		}
+		if token != "next" {
+			t.Errorf("continuation token = %q", token)
+		}
+		_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>registry/sha256/bbb</Key><Size>456</Size><LastModified>2026-12-02T03:04:05.000Z</LastModified></Contents></ListBucketResult>`)
+	}))
+	defer server.Close()
+	client := s3.NewFromConfig(aws.Config{
+		Region:      "us-east-1",
+		Credentials: credentials.NewStaticCredentialsProvider("key", "secret", ""),
+	}, clientOptions(server.URL, true))
+	writer := NewS3Writer(client, "b", "registry/")
+
+	objects, err := writer.ListObjects(context.Background(), "registry/sha256/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(objects) != 2 {
+		t.Fatalf("objects = %+v", objects)
+	}
+	if objects[0].Key != "registry/sha256/aaa" || objects[0].Size != 123 ||
+		objects[0].LastModified.Format(time.RFC3339) != "2026-12-01T02:03:04Z" {
+		t.Errorf("first object = %+v", objects[0])
+	}
+	if objects[1].Key != "registry/sha256/bbb" || objects[1].Size != 456 {
+		t.Errorf("second object = %+v", objects[1])
+	}
+	if len(pages) != 2 || pages[0] != "" || pages[1] != "next" {
+		t.Errorf("pages = %v", pages)
+	}
+}
+
+func TestDeleteUsesBatchesOfOneThousand(t *testing.T) {
+	var batches []int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !r.URL.Query().Has("delete") {
+			t.Fatalf("request = %s %s", r.Method, r.URL.String())
+		}
+		body, _ := io.ReadAll(r.Body)
+		batches = append(batches, strings.Count(string(body), "<Object>"))
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<DeleteResult></DeleteResult>`)
+	}))
+	defer server.Close()
+	client := s3.NewFromConfig(aws.Config{
+		Region:      "us-east-1",
+		Credentials: credentials.NewStaticCredentialsProvider("key", "secret", ""),
+	}, clientOptions(server.URL, true))
+	writer := NewS3Writer(client, "b", "")
+	keys := make([]string, 1001)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("sha256/%04d", i)
+	}
+
+	if err := writer.Delete(context.Background(), keys); err != nil {
+		t.Fatal(err)
+	}
+	if len(batches) != 2 || batches[0] != 1000 || batches[1] != 1 {
+		t.Errorf("batches = %v, want [1000 1]", batches)
+	}
+}
+
+func TestDeleteReportsPerObjectErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = io.WriteString(w, `<DeleteResult><Error><Key>sha256/bad</Key><Code>AccessDenied</Code><Message>denied</Message></Error></DeleteResult>`)
+	}))
+	defer server.Close()
+	client := s3.NewFromConfig(aws.Config{
+		Region:      "us-east-1",
+		Credentials: credentials.NewStaticCredentialsProvider("key", "secret", ""),
+	}, clientOptions(server.URL, true))
+	writer := NewS3Writer(client, "b", "")
+
+	err := writer.Delete(context.Background(), []string{"sha256/bad"})
+	if err == nil || !strings.Contains(err.Error(), "sha256/bad") || !strings.Contains(err.Error(), "AccessDenied") {
+		t.Fatalf("error = %v", err)
 	}
 }
 
