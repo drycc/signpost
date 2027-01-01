@@ -3,6 +3,8 @@ package sync
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -259,6 +261,10 @@ func TestDeleteUsesBatchesOfOneThousand(t *testing.T) {
 			t.Fatalf("request = %s %s", r.Method, r.URL.String())
 		}
 		body, _ := io.ReadAll(r.Body)
+		checksum := md5.Sum(body)
+		if got, want := r.Header.Get("Content-MD5"), base64.StdEncoding.EncodeToString(checksum[:]); got != want {
+			t.Errorf("Content-MD5 = %q, want %q", got, want)
+		}
 		batches = append(batches, strings.Count(string(body), "<Object>"))
 		w.Header().Set("Content-Type", "application/xml")
 		_, _ = io.WriteString(w, `<DeleteResult></DeleteResult>`)

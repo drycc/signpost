@@ -3,6 +3,8 @@ package sync
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go/middleware"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/drycc/signpost/internal/config"
 )
@@ -274,7 +277,7 @@ func (w *S3Writer) Delete(ctx context.Context, keys []string) error {
 		out, err := w.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
 			Bucket: aws.String(w.bucket),
 			Delete: &types.Delete{Objects: identifiers, Quiet: aws.Bool(true)},
-		})
+		}, withContentMD5)
 		if err != nil {
 			return fmt.Errorf("delete objects: %w", err)
 		}
@@ -285,6 +288,34 @@ func (w *S3Writer) Delete(ctx context.Context, keys []string) error {
 		keys = keys[count:]
 	}
 	return errors.Join(errs...)
+}
+
+// withContentMD5 adds the checksum required by S3 Multi-Object Delete. The
+// serialized batch is small and seekable; blob uploads never use this path.
+func withContentMD5(options *s3.Options) {
+	options.APIOptions = append(options.APIOptions, func(stack *middleware.Stack) error {
+		return stack.Finalize.Add(middleware.FinalizeMiddlewareFunc("SignpostDeleteContentMD5",
+			func(ctx context.Context, in middleware.FinalizeInput, next middleware.FinalizeHandler) (middleware.FinalizeOutput, middleware.Metadata, error) {
+				request, ok := in.Request.(*smithyhttp.Request)
+				if !ok {
+					return middleware.FinalizeOutput{}, middleware.Metadata{}, fmt.Errorf("unexpected request type %T", in.Request)
+				}
+				var body []byte
+				var err error
+				if stream := request.GetStream(); stream != nil {
+					body, err = io.ReadAll(stream)
+					if err != nil {
+						return middleware.FinalizeOutput{}, middleware.Metadata{}, fmt.Errorf("read delete request: %w", err)
+					}
+					if err := request.RewindStream(); err != nil {
+						return middleware.FinalizeOutput{}, middleware.Metadata{}, fmt.Errorf("rewind delete request: %w", err)
+					}
+				}
+				sum := md5.Sum(body)
+				request.Header.Set("Content-MD5", base64.StdEncoding.EncodeToString(sum[:]))
+				return next.HandleFinalize(ctx, in)
+			}), middleware.Before)
+	})
 }
 
 // KeyPrefix is the bucket prefix used for every object of this target.
